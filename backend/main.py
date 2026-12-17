@@ -27,12 +27,10 @@ from auth import (
     get_password_hash,
     verify_password,
 )
-from database import Base, engine, get_db
+from database import get_db
 from ml_model import predict_churn
 from models import ReportHistory, User
 from storage import download_csv_from_supabase, upload_csv_to_supabase
-
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="Customer Churn Prediction & Analytics API",

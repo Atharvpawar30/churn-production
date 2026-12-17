@@ -41,7 +41,11 @@ if raw_db_url:
         pool_recycle=300,
     )
 else:
-    SQLALCHEMY_DATABASE_URL = DEFAULT_SQLITE_URL
+    # On Vercel serverless, /var/task is read-only; /tmp is writable if falling back to SQLite
+    if os.getenv("VERCEL"):
+        SQLALCHEMY_DATABASE_URL = "sqlite:////tmp/churn_app.db"
+    else:
+        SQLALCHEMY_DATABASE_URL = DEFAULT_SQLITE_URL
     engine = create_engine(
         SQLALCHEMY_DATABASE_URL,
         connect_args={"check_same_thread": False},
@@ -51,9 +55,20 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
 
+_tables_initialized = False
+
+
+def ensure_tables_exist() -> None:
+    """Create database tables once on first use instead of at module import time."""
+    global _tables_initialized
+    if not _tables_initialized:
+        Base.metadata.create_all(bind=engine)
+        _tables_initialized = True
+
 
 def get_db():
     """Yield a SQLAlchemy database session and ensure it is closed after the request."""
+    ensure_tables_exist()
     db = SessionLocal()
     try:
         yield db
