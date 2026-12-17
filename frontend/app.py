@@ -171,7 +171,7 @@ def render_auth_view() -> None:
                         resp = requests.post(
                             f"{BACKEND_URL}/login",
                             json={"username": username.strip(), "password": password},
-                            timeout=15,
+                            timeout=30,
                         )
                         if resp.status_code == 200:
                             data = resp.json()
@@ -211,7 +211,7 @@ def render_auth_view() -> None:
                         resp = requests.post(
                             f"{BACKEND_URL}/register",
                             json={"username": new_username.strip(), "password": new_password},
-                            timeout=15,
+                            timeout=30,
                         )
                         if resp.status_code in (200, 201):
                             st.success(

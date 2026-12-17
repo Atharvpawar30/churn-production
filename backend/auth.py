@@ -20,6 +20,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/login")
+_USE_DIRECT_BCRYPT = not hasattr(bcrypt, "__about__")
 
 
 def _validate_password_bytes(password: str) -> bytes:
@@ -33,10 +34,11 @@ def _validate_password_bytes(password: str) -> bytes:
 def get_password_hash(password: str) -> str:
     """Hash a plaintext password using passlib/bcrypt."""
     password_bytes = _validate_password_bytes(password)
+    if _USE_DIRECT_BCRYPT:
+        return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
     try:
         return pwd_context.hash(password)
     except (ValueError, AttributeError):
-        # Fallback for passlib 1.7.4 incompatibility with bcrypt >= 4.1
         return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
@@ -47,6 +49,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except ValueError:
         return False
 
+    if _USE_DIRECT_BCRYPT:
+        return bcrypt.checkpw(password_bytes, hashed_password.encode("utf-8"))
     try:
         return pwd_context.verify(plain_password, hashed_password)
     except (ValueError, AttributeError):
