@@ -4,8 +4,14 @@ from datetime import datetime, timezone
 import io
 from pathlib import Path
 import re
+import sys
 from typing import Any, Optional
 import uuid
+
+# Ensure local backend modules resolve whether launched from backend/ or repo root (e.g., Vercel)
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
