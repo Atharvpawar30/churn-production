@@ -5,6 +5,9 @@ from typing import Tuple
 
 import requests
 
+_http_session = requests.Session()
+_verified_buckets: set[str] = set()
+
 
 def _get_supabase_config() -> Tuple[str, str, str]:
     """Read and validate Supabase Storage environment variables."""
@@ -28,13 +31,17 @@ def _auth_headers(supabase_key: str) -> dict[str, str]:
 
 
 def _ensure_bucket_exists(supabase_url: str, supabase_key: str, bucket: str) -> None:
-    """Create the private Supabase Storage bucket if it does not already exist."""
+    """Create the private Supabase Storage bucket if it does not already exist (cached per process)."""
+    cache_key = f"{supabase_url}|{bucket}"
+    if cache_key in _verified_buckets:
+        return
+
     try:
-        resp = requests.post(
+        resp = _http_session.post(
             f"{supabase_url}/storage/v1/bucket",
             headers={**_auth_headers(supabase_key), "Content-Type": "application/json"},
             json={"id": bucket, "name": bucket, "public": False},
-            timeout=20,
+            timeout=15,
         )
     except requests.RequestException as exc:
         raise RuntimeError(f"Supabase Storage bucket check failed: {exc}") from exc
@@ -44,6 +51,7 @@ def _ensure_bucket_exists(supabase_url: str, supabase_key: str, bucket: str) -> 
         raise RuntimeError(
             f"Failed to verify Supabase bucket '{bucket}' ({resp.status_code}): {resp.text}"
         )
+    _verified_buckets.add(cache_key)
 
 
 def upload_csv_to_supabase(object_path: str, csv_bytes: bytes) -> str:
@@ -60,7 +68,7 @@ def upload_csv_to_supabase(object_path: str, csv_bytes: bytes) -> str:
     }
 
     try:
-        resp = requests.post(upload_url, headers=headers, data=csv_bytes, timeout=60)
+        resp = _http_session.post(upload_url, headers=headers, data=csv_bytes, timeout=30)
     except requests.RequestException as exc:
         raise RuntimeError(f"Supabase Storage upload error: {exc}") from exc
 
@@ -78,10 +86,10 @@ def download_csv_from_supabase(object_path: str) -> bytes:
     download_url = f"{supabase_url}/storage/v1/object/{bucket}/{clean_path}"
 
     try:
-        resp = requests.get(
+        resp = _http_session.get(
             download_url,
             headers=_auth_headers(supabase_key),
-            timeout=60,
+            timeout=30,
         )
     except requests.RequestException as exc:
         raise RuntimeError(f"Supabase Storage download error: {exc}") from exc

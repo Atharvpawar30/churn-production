@@ -1,5 +1,6 @@
 """FastAPI application for Customer Churn Prediction & Analytics Platform."""
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import io
 from pathlib import Path
@@ -27,15 +28,23 @@ from auth import (
     get_password_hash,
     verify_password,
 )
-from database import get_db
+from database import ensure_tables_exist, get_db
 from ml_model import predict_churn
 from models import ReportHistory, User
 from storage import download_csv_from_supabase, upload_csv_to_supabase
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Warm up database tables/pool on startup so first request is fast."""
+    ensure_tables_exist()
+    yield
+
 
 app = FastAPI(
     title="Customer Churn Prediction & Analytics API",
     version="1.0.0",
     description="Authenticated API for scoring customer churn CSVs and managing report history.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -199,7 +208,7 @@ def login(payload: UserCredentials, db: Session = Depends(get_db)) -> TokenRespo
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    access_token = create_access_token(data={"sub": user.username})
+    access_token = create_access_token(data={"sub": user.username, "uid": user.id})
     return TokenResponse(access_token=access_token, username=user.username)
 
 

@@ -6,7 +6,8 @@ A full-stack Python & Machine Learning web application where users can register,
 
 - **User Authentication:** Account registration and login backed by `bcrypt` password hashing and JWT bearer tokens.
 - **CSV Churn Scoring:** Upload any customer `.csv` file to score `churn_probability` (`0–1`) and assign `risk_level` (`High` ≥ 0.7, `Medium` ≥ 0.4, `Low` < 0.4) using `pandas` and `scikit-learn` (ready to hot-swap with a trained `churn_model.pkl`).
-- **Interactive Analytics:** View Total Customers, High-Risk Customers, Average Churn Probability, risk distribution chart, and filterable predictions table in Streamlit.
+- **Interactive Analytics:** View Total Customers, High-Risk Customers, Average Churn Probability, risk distribution chart, and filterable predictions table in Streamlit, with a live backend connection status indicator.
+- **Fast, Pooled Architecture:** Uses a FastAPI startup hook, SQLAlchemy connection pooling, JWT `uid` claims, persistent HTTP sessions, cached history/bucket checks, and on-demand CSV downloads to keep response times low.
 - **Cloud Persistence (Supabase):** Stores user accounts and report metadata in **Supabase PostgreSQL** and enriched CSV reports in **Supabase Storage** (with SQLite fallback if `DATABASE_URL` is unset).
 - **Report History & Downloads:** Review past uploads ordered by most recent and download any enriched CSV report with one click.
 
@@ -60,6 +61,8 @@ SUPABASE_URL=https://<project-ref>.supabase.co
 SUPABASE_KEY=<your-supabase-service-role-key>
 SUPABASE_BUCKET=churn-reports
 JWT_SECRET_KEY=<your-random-jwt-secret>
+# Optional: override backend API URL for Streamlit (defaults to http://127.0.0.1:8000)
+BACKEND_URL=http://127.0.0.1:8000
 ```
 
 > **Tip:** On Windows, use the **Session pooler** URI from Supabase (**Connect → Direct → Session pooler**) for IPv4 compatibility.

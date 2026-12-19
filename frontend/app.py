@@ -2,13 +2,32 @@
 
 from datetime import datetime
 import os
+from pathlib import Path
 from typing import Any, Optional
 
+from dotenv import load_dotenv
 import pandas as pd
 import requests
 import streamlit as st
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+@st.cache_resource
+def get_http_session() -> requests.Session:
+    """Reuse a persistent HTTP session for low-latency backend requests."""
+    return requests.Session()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def check_backend_health(base_url: str) -> bool:
+    """Quickly verify that the FastAPI backend is reachable."""
+    try:
+        resp = get_http_session().get(f"{base_url}/health", timeout=2)
+        return resp.status_code == 200
+    except requests.RequestException:
+        return False
 
 st.set_page_config(
     page_title="Customer Churn Analytics",
@@ -23,6 +42,7 @@ def init_session_state() -> None:
         "access_token": None,
         "username": None,
         "last_analysis": None,
+        "downloaded_reports": {},
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -40,6 +60,7 @@ def logout_user() -> None:
     st.session_state["access_token"] = None
     st.session_state["username"] = None
     st.session_state["last_analysis"] = None
+    st.session_state["downloaded_reports"] = {}
     st.cache_data.clear()
 
 
@@ -71,7 +92,7 @@ def handle_unauthorized(response: requests.Response) -> bool:
 def fetch_report_csv(report_id: int, token: str) -> Optional[bytes]:
     """Fetch a saved enriched CSV report from the backend."""
     try:
-        resp = requests.get(
+        resp = get_http_session().get(
             f"{BACKEND_URL}/history/{report_id}/download",
             headers={"Authorization": f"Bearer {token}"},
             timeout=20,
@@ -81,6 +102,21 @@ def fetch_report_csv(report_id: int, token: str) -> Optional[bytes]:
     except requests.RequestException:
         return None
     return None
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def fetch_report_history(token: str) -> tuple[int, Any]:
+    """Fetch report history metadata from the backend with short caching."""
+    resp = get_http_session().get(
+        f"{BACKEND_URL}/history",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=15,
+    )
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = resp.text
+    return resp.status_code, payload
 
 
 def build_sample_csv() -> bytes:
@@ -155,6 +191,11 @@ def render_auth_view() -> None:
 
     col_left, col_center, col_right = st.columns([1, 2, 1])
     with col_center:
+        if check_backend_health(BACKEND_URL):
+            st.caption(f"🟢 Backend connected (`{BACKEND_URL}`)")
+        else:
+            st.error(f"🔴 Cannot reach backend at `{BACKEND_URL}`. Ensure FastAPI is running.")
+
         login_tab, register_tab = st.tabs(["Login", "Create Account"])
 
         with login_tab:
@@ -168,10 +209,10 @@ def render_auth_view() -> None:
                     st.error("Please enter both username and password.")
                 else:
                     try:
-                        resp = requests.post(
+                        resp = get_http_session().post(
                             f"{BACKEND_URL}/login",
                             json={"username": username.strip(), "password": password},
-                            timeout=30,
+                            timeout=15,
                         )
                         if resp.status_code == 200:
                             data = resp.json()
@@ -208,10 +249,10 @@ def render_auth_view() -> None:
                     st.error("Passwords do not match.")
                 else:
                     try:
-                        resp = requests.post(
+                        resp = get_http_session().post(
                             f"{BACKEND_URL}/register",
                             json={"username": new_username.strip(), "password": new_password},
-                            timeout=30,
+                            timeout=15,
                         )
                         if resp.status_code in (200, 201):
                             st.success(
@@ -262,16 +303,30 @@ def render_analysis_results(analysis: dict[str, Any]) -> None:
         st.write(
             f"Saved at `{format_timestamp(analysis['created_at'])}` with `churn_probability` and `risk_level` columns."
         )
-        csv_bytes = fetch_report_csv(analysis["report_id"], st.session_state["access_token"])
-        if csv_bytes is not None:
+        report_id = analysis["report_id"]
+        preview_rows = analysis.get("preview", [])
+        cached_csv = st.session_state["downloaded_reports"].get(report_id)
+
+        if cached_csv is None and preview_rows and total_customers <= len(preview_rows):
+            cached_csv = pd.DataFrame(preview_rows).to_csv(index=False).encode("utf-8")
+            st.session_state["downloaded_reports"][report_id] = cached_csv
+
+        if cached_csv is not None:
             st.download_button(
                 label="Download Enriched CSV",
-                data=csv_bytes,
+                data=cached_csv,
                 file_name=f"churn_report_{analysis['filename']}",
                 mime="text/csv",
                 use_container_width=True,
                 type="primary",
             )
+        elif st.button("Prepare Full CSV Download", use_container_width=True, type="primary"):
+            csv_bytes = fetch_report_csv(report_id, st.session_state["access_token"])
+            if csv_bytes is not None:
+                st.session_state["downloaded_reports"][report_id] = csv_bytes
+                st.rerun()
+            else:
+                st.error("Could not fetch CSV from backend.")
 
     preview_records = analysis.get("preview", [])
     if not preview_records:
@@ -353,11 +408,11 @@ def render_upload_page() -> None:
                         "text/csv",
                     )
                 }
-                resp = requests.post(
+                resp = get_http_session().post(
                     f"{BACKEND_URL}/upload",
                     headers=auth_headers(),
                     files=files,
-                    timeout=120,
+                    timeout=60,
                 )
                 if handle_unauthorized(resp):
                     return
@@ -376,22 +431,22 @@ def render_upload_page() -> None:
 
 
 def render_history_page() -> None:
-    """Render the My History & Reports page with one-click CSV downloads."""
+    """Render the My History & Reports page with on-demand CSV downloads."""
     st.title("My History & Reports")
     st.write("Review your previous churn scoring runs and download enriched CSV reports.")
 
+    token = st.session_state["access_token"]
     try:
-        resp = requests.get(
-            f"{BACKEND_URL}/history",
-            headers=auth_headers(),
-            timeout=20,
-        )
-        if handle_unauthorized(resp):
+        status_code, payload = fetch_report_history(token)
+        if status_code == 401:
+            st.warning("Your session has expired. Please log in again.")
+            logout_user()
+            st.rerun()
             return
-        if resp.status_code != 200:
-            st.error(extract_error_detail(resp))
+        if status_code != 200:
+            st.error(str(payload.get("detail") if isinstance(payload, dict) else payload))
             return
-        reports = resp.json()
+        reports = payload
     except requests.RequestException as exc:
         st.error(f"Failed to fetch report history: {exc}")
         return
@@ -410,8 +465,8 @@ def render_history_page() -> None:
     h6.markdown("**Report**")
     st.divider()
 
-    token = st.session_state["access_token"]
     for report in reports:
+        report_id = report["id"]
         c1, c2, c3, c4, c5, c6 = st.columns([2.4, 2.0, 1.2, 1.2, 1.2, 1.4])
         c1.write(report["filename"])
         c2.write(format_timestamp(report["created_at"]))
@@ -419,18 +474,23 @@ def render_history_page() -> None:
         c4.write(f"{report['high_risk_count']:,}")
         c5.write(f"{report['avg_churn_prob'] * 100:.1f}%")
 
-        csv_bytes = fetch_report_csv(report["id"], token)
-        if csv_bytes is not None:
+        cached_csv = st.session_state["downloaded_reports"].get(report_id)
+        if cached_csv is not None:
             c6.download_button(
                 label="Download",
-                data=csv_bytes,
+                data=cached_csv,
                 file_name=f"churn_report_{report['filename']}",
                 mime="text/csv",
-                key=f"download_report_{report['id']}",
+                key=f"download_report_{report_id}",
                 use_container_width=True,
             )
-        else:
-            c6.caption("Unavailable")
+        elif c6.button("Prepare CSV", key=f"prepare_report_{report_id}", use_container_width=True):
+            csv_bytes = fetch_report_csv(report_id, token)
+            if csv_bytes is not None:
+                st.session_state["downloaded_reports"][report_id] = csv_bytes
+                st.rerun()
+            else:
+                c6.caption("Unavailable")
 
 
 def render_authenticated_view() -> None:
@@ -438,6 +498,10 @@ def render_authenticated_view() -> None:
     with st.sidebar:
         st.markdown("### Customer Churn Platform")
         st.success(f"Signed in as **{st.session_state['username']}**")
+        if check_backend_health(BACKEND_URL):
+            st.caption(f"🟢 Backend connected (`{BACKEND_URL}`)")
+        else:
+            st.error(f"🔴 Backend unreachable (`{BACKEND_URL}`)")
 
         page = st.radio(
             "Navigation",
