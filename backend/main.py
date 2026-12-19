@@ -16,6 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import Response
 import numpy as np
 import pandas as pd
@@ -44,8 +45,20 @@ app = FastAPI(
     title="Customer Churn Prediction & Analytics API",
     version="1.0.0",
     description="Authenticated API for scoring customer churn CSVs and managing report history.",
+    docs_url=None,
     lifespan=lifespan,
 )
+
+
+@app.get("/docs", include_in_schema=False)
+def custom_swagger_ui_html():
+    """Serve Swagger UI using unpkg.com CDN assets."""
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title=app.title + " - Swagger UI",
+        swagger_js_url="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js",
+        swagger_css_url="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css",
+    )
 
 app.add_middleware(
     CORSMiddleware,
